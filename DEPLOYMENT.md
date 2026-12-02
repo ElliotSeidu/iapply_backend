@@ -98,3 +98,37 @@ gunicorn -c gunicorn.conf.py config.wsgi:application
 The dev API runs on **port 8001** (`python manage.py runserver 8001`); the frontend's default `VITE_API_BASE_URL` is `http://127.0.0.1:8001`.
 It used to be 8000, which collides with other local projects. Production origins and settings are unchanged; the gunicorn fallback port (only used when neither `GUNICORN_BIND` nor `PORT` is set) is also 8001.
 
+## Free launch on Render + Vercel
+
+`render.yaml` is a Render Blueprint for the API and its database. It contains **no secrets**: every `sync: false` value is typed into the Render dashboard by the owner. The frontend side is in the frontend repo's `DEPLOYMENT.md` ("Free launch on Vercel").
+
+### Limits of the free tier (read before launching)
+- **The free Postgres database expires 30 days after creation** (14 more days to upgrade before deletion) and has **no backups**. It is fine to try the app; before real people rely on it, upgrade it or point `DB_*` at a database that does not expire.
+- **The API sleeps when idle**; the first request after a quiet period can take about a minute. The frontend wakes it as soon as the page loads and keeps users signed in through the delay. An external monitor hitting `/healthz` every 5 minutes keeps it awake (free instance hours allow one always-on service).
+- **Outbound SMTP on ports 25, 465 and 587 is blocked** on free web services, so mail uses **port 2525** with STARTTLS. Use an SMTP relay that supports 2525 (for example Brevo or SMTP2GO). If mail still does not arrive, check the relay's logs; the fallback is a paid instance or an HTTP-API mail provider.
+- Production settings require a **TLS Redis URL** (`rediss://`). Render's internal Key Value URL is plain `redis://`, so use a provider that gives a `rediss://` URL (for example Upstash).
+- 512 MB RAM: the Blueprint runs one Gunicorn worker with two threads because each Argon2 hash uses about 100 MB.
+
+### Steps
+1. **Generate two values locally** and keep them private:
+   `python -c "import secrets; print(secrets.token_urlsafe(64))"` for `SECRET_KEY` (production requires at least 50 characters), and a random path such as `manage-<8 random letters>/` for `ADMIN_URL`.
+2. **Redis:** create a free Redis database in a region near Frankfurt and copy its `rediss://...` connection URL.
+3. **Email:** create an SMTP relay account, verify the sender address you will send from, and note the SMTP host, login and key.
+4. **Render:** New > Blueprint > pick this repository (branch `main`). Fill in the prompts:
+
+   | Variable | Value |
+   |---|---|
+   | `SECRET_KEY` | the value from step 1 |
+   | `ADMIN_URL` | the path from step 1 |
+   | `ALLOWED_HOSTS` | the API hostname only, e.g. `iapply-api.onrender.com` |
+   | `CSRF_TRUSTED_ORIGINS` | `https://` + that hostname |
+   | `CORS_ALLOWED_ORIGINS` | the exact Vercel origin, e.g. `https://iapply.vercel.app` (add after step 6 if not known yet) |
+   | `REDIS_URL` | the `rediss://` URL |
+   | `EMAIL_HOST`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `DEFAULT_FROM_EMAIL` | from step 3 |
+   | `GOOGLE_CLIENT_ID` | leave empty unless you use Google sign-in |
+
+5. When the service is live open `https://<api-host>/readyz`: it must return `{"status":"ready"}` (database and Redis reachable).
+6. Deploy the frontend (frontend repo, "Free launch on Vercel"), then set `CORS_ALLOWED_ORIGINS` to its exact origin and let the API redeploy.
+7. **Check per-user rate limiting works behind Render's proxy.** The API trusts one proxy hop (`NUM_PROXIES=1`). Send 11 wrong-password sign-ins from your own connection: the 11th must return 429. Then try one sign-in from a different network (for example your phone): it must **not** be 429. If it is, the proxy count is wrong; set `NUM_PROXIES` to match.
+8. Keep `ADMIN_URL` secret and non-default, never commit `.env` files, and rotate `SECRET_KEY` only deliberately (it signs sessions and codes). Free instances have no shell, so no admin user can be created there; the admin site stays unused unless you upgrade.
+

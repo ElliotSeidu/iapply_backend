@@ -1,0 +1,106 @@
+# Render Blueprint for the iApply API (free tier).
+#
+# This file contains NO secrets. Every value marked `sync: false` is typed into the Render
+# dashboard by the owner when the Blueprint is first applied (see DEPLOYMENT.md,
+# "Free launch on Render + Vercel").
+#
+# Free-tier facts that shaped this file:
+#  - Free web services sleep when idle and block outbound SMTP on ports 25/465/587,
+#    so mail goes out over port 2525 (STARTTLS) with an SMTP relay that supports it.
+#  - Free web services have 512 MB RAM: Argon2 uses ~100 MB per hash, so one worker
+#    with two threads.
+#  - The free Postgres database expires after 30 days and has no backups. It is fine for a
+#    trial; upgrade it or move to a non-expiring database before real users rely on it.
+#  - Production settings demand a TLS Redis URL (rediss://); Render's internal Key Value URL
+#    is plain redis://, so REDIS_URL is supplied by the owner (for example Upstash).
+databases:
+  - name: iapply-db
+    plan: free
+    region: frankfurt
+    databaseName: iapply
+    user: iapply
+    ipAllowList: [] # no external access: only Render services in this region can connect
+
+services:
+  - type: web
+    name: iapply-api
+    runtime: python
+    plan: free
+    region: frankfurt
+    branch: main
+    autoDeploy: true
+    healthCheckPath: /healthz
+    buildCommand: pip install -r requirements.txt && python manage.py collectstatic --noinput
+    # Free instances have no pre-deploy hook, so migrations run before the server starts.
+    startCommand: python manage.py migrate --noinput && gunicorn -c gunicorn.conf.py config.wsgi:application
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.13.5
+      - key: DEPLOYMENT_ENV
+        value: production
+      - key: DEBUG
+        value: "False"
+      - key: WEB_CONCURRENCY
+        value: "1"
+      - key: GUNICORN_THREADS
+        value: "2"
+      # Secrets and per-deployment values: entered in the dashboard, never committed.
+      - key: SECRET_KEY
+        sync: false
+      - key: ADMIN_URL
+        sync: false
+      - key: ALLOWED_HOSTS
+        sync: false
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      - key: CSRF_TRUSTED_ORIGINS
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      # Database (wired from the database above; TLS is required by the production checks).
+      - key: DB_ENGINE
+        value: postgres
+      - key: DB_SSLMODE
+        value: require
+      - key: DB_NAME
+        fromDatabase:
+          name: iapply-db
+          property: database
+      - key: DB_USER
+        fromDatabase:
+          name: iapply-db
+          property: user
+      - key: DB_PASSWORD
+        fromDatabase:
+          name: iapply-db
+          property: password
+      - key: DB_HOST
+        fromDatabase:
+          name: iapply-db
+          property: host
+      - key: DB_PORT
+        fromDatabase:
+          name: iapply-db
+          property: port
+      # Email: SMTP relay on port 2525 (25/465/587 are blocked on the free tier).
+      - key: EMAIL_BACKEND
+        value: django.core.mail.backends.smtp.EmailBackend
+      - key: EMAIL_PORT
+        value: "2525"
+      - key: EMAIL_USE_TLS
+        value: "True"
+      - key: EMAIL_USE_SSL
+        value: "False"
+      - key: EMAIL_HOST
+        sync: false
+      - key: EMAIL_HOST_USER
+        sync: false
+      - key: EMAIL_HOST_PASSWORD
+        sync: false
+      - key: DEFAULT_FROM_EMAIL
+        sync: false
+      # The *.onrender.com names are not on the HSTS preload list; do not request preloading.
+      - key: SECURE_HSTS_PRELOAD
+        value: "False"
