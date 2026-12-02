@@ -6,6 +6,7 @@ Adds defence-in-depth HTTP security headers to all responses:
 - Permissions-Policy
 - Referrer-Policy
 - X-Content-Type-Options
+- Cache-Control: no-store on API responses
 """
 
 from django.conf import settings
@@ -69,5 +70,10 @@ class SecurityHeadersMiddleware:
         # Frame busting / clickjacking protection
         if "X-Frame-Options" not in response:
             response["X-Frame-Options"] = "DENY"
+
+        # Private data must never be stored by browsers, shared machines or proxies:
+        # every API response (accounts + tracker) is marked no-store unless a view set it.
+        if request.path.startswith(('/account/', '/tracker/')) and 'Cache-Control' not in response:
+            response['Cache-Control'] = 'no-store'
 
         return response

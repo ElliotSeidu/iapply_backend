@@ -323,3 +323,25 @@ class TrackerSecurityHardeningTests(APITestCase):
         self.client.force_authenticate(self.user_a)
         resp = self.client.get('/tracker/applications/stale/')
         self.assertEqual(resp.status_code, 404)
+
+
+class ApiCachingHeadersTests(APITestCase):
+    """Authenticated and auth responses must not be cacheable (shared machines, proxies)."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(email='cache@example.com', password='StrongPassw0rd!')
+
+    def test_authenticated_api_responses_are_no_store(self):
+        self.client.force_authenticate(self.user)
+        for name in ('application-list', 'reminder-list', 'analytics'):
+            resp = self.client.get(reverse(name))
+            self.assertEqual(resp.status_code, 200, name)
+            self.assertIn('no-store', resp['Cache-Control'], name)
+
+    def test_unauthenticated_and_login_responses_are_no_store(self):
+        resp = self.client.get(reverse('application-list'))
+        self.assertEqual(resp.status_code, 401)
+        self.assertIn('no-store', resp['Cache-Control'])
+        login = self.client.post(reverse('login'), {'email': 'cache@example.com', 'password': 'StrongPassw0rd!'}, format='json')
+        self.assertEqual(login.status_code, 200)
+        self.assertIn('no-store', login['Cache-Control'])
