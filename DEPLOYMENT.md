@@ -90,6 +90,11 @@ python manage.py collectstatic --noinput
 gunicorn -c gunicorn.conf.py config.wsgi:application
 ```
 
-- `gunicorn.conf.py` binds to `GUNICORN_BIND` (default `0.0.0.0:$PORT`, fallback port `8000`), uses bounded `workers` (`WEB_CONCURRENCY`, 1–16) and `gthread` `threads` (`GUNICORN_THREADS`, 1–8), sets `timeout = 30`, `graceful_timeout = 30`, `keepalive = 5`, `max_requests = 1000` (`jitter = 100`), caps request header/line limits (`limit_request_line = 4094`, `limit_request_fields = 64`, `limit_request_field_size = 4096`), and writes access/error logs to stdout/stderr.
+- `gunicorn.conf.py` binds to `GUNICORN_BIND` (default `0.0.0.0:$PORT`, fallback port `8001`, the project's dev port), uses bounded `workers` (`WEB_CONCURRENCY`, 1–16) and `gthread` `threads` (`GUNICORN_THREADS`, 1–8), sets `timeout = 30`, `graceful_timeout = 30`, `keepalive = 5`, `max_requests = 1000` (`jitter = 100`), caps request header/line limits (`limit_request_line = 4094`, `limit_request_fields = 64`, `limit_request_field_size = 4096`), and writes access/error logs to stdout/stderr.
 - Ensure your reverse proxy (e.g., nginx, platform router) enforces HTTPS redirect, forwards `X-Forwarded-For` / `X-Forwarded-Proto` matching `NUM_PROXIES` and `TRUST_PROXY_SSL_HEADER`, and serves `STATIC_ROOT` (`staticfiles/`) if Django Admin is enabled (or keep Django Admin restricted/disabled in production).
+
+## Local development port
+
+The dev API runs on **port 8001** (`python manage.py runserver 8001`); the frontend's default `VITE_API_BASE_URL` is `http://127.0.0.1:8001`.
+It used to be 8000, which collides with other local projects. Production origins and settings are unchanged; the gunicorn fallback port (only used when neither `GUNICORN_BIND` nor `PORT` is set) is also 8001.
 

@@ -13,7 +13,7 @@ def _bounded_int(env_var: str, default: int, minimum: int, maximum: int) -> int:
     return max(minimum, min(value, maximum))
 
 
-bind = os.getenv("GUNICORN_BIND") or f"0.0.0.0:{os.getenv('PORT', '8000')}"
+bind = os.getenv("GUNICORN_BIND") or f"0.0.0.0:{os.getenv('PORT', '8001')}"
 
 _default_workers = min(multiprocessing.cpu_count() * 2 + 1, 4)
 workers = _bounded_int("WEB_CONCURRENCY", _default_workers, 1, 16)
