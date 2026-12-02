@@ -130,5 +130,5 @@ It used to be 8000, which collides with other local projects. Production origins
 5. When the service is live open `https://<api-host>/readyz`: it must return `{"status":"ready"}` (database and Redis reachable).
 6. Deploy the frontend (frontend repo, "Free launch on Vercel"), then set `CORS_ALLOWED_ORIGINS` to its exact origin and let the API redeploy.
 7. **Check per-user rate limiting works behind Render's proxy.** The API trusts one proxy hop (`NUM_PROXIES=1`). Send 11 wrong-password sign-ins from your own connection: the 11th must return 429. Then try one sign-in from a different network (for example your phone): it must **not** be 429. If it is, the proxy count is wrong; set `NUM_PROXIES` to match.
-8. Change the demo admin path, never commit `.env` files, and rotate `SECRET_KEY` only deliberately (it signs sessions and codes).
+8. Keep `ADMIN_URL` secret and non-default, never commit `.env` files, and rotate `SECRET_KEY` only deliberately (it signs sessions and codes). Free instances have no shell, so no admin user can be created there; the admin site stays unused unless you upgrade.
 
