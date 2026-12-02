@@ -6,7 +6,7 @@ class UserManager(BaseUserManager):
     def create_user(self, email, password=None, **extra_fields):
         if not email:
             raise ValueError("User's must have email address.")
-        email = self.normalize_email(email)
+        email = email.strip().lower()
         user = self.model(email=email, **extra_fields)
         user.set_password(password)
         user.save(using=self._db)
@@ -22,6 +22,10 @@ class UserManager(BaseUserManager):
             raise ValueError('Superuser must have is_superuser=True.')
         return self.create_user(email, password, **extra_fields)
 
+    def get_by_natural_key(self, username):
+        normalized = (username or "").strip()
+        return self.get(**{f"{self.model.USERNAME_FIELD}__iexact": normalized})
+
 
 class User(AbstractBaseUser, PermissionsMixin):
     email = models.EmailField(unique=True)
@@ -30,10 +34,21 @@ class User(AbstractBaseUser, PermissionsMixin):
     is_active = models.BooleanField(default=True)
     is_staff = models.BooleanField(default=False)
     date_joined = models.DateTimeField(auto_now_add=True)
+    google_sub = models.CharField(max_length=255, unique=True, null=True, blank=True)
 
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = []
     objects = UserManager()
+
+    def clean(self):
+        super().clean()
+        if self.email:
+            self.email = self.email.strip().lower()
+
+    def save(self, *args, **kwargs):
+        if self.email:
+            self.email = self.email.strip().lower()
+        return super().save(*args, **kwargs)
 
     def __str__(self):
         return self.email
@@ -53,6 +68,7 @@ class EmailVerification(models.Model):
     """
 
     MAX_ATTEMPTS = 5
+    EXPIRY_MINUTES = 10
 
     email = models.EmailField(db_index=True)
     # 256 chars: safely covers pbkdf2_sha256, bcrypt, and argon2 hash lengths.
@@ -75,11 +91,12 @@ class PasswordResetRequest(models.Model):
     Security properties:
     - Token is CSPRNG-generated and stored only as a Django-hashed value.
     - MAX_ATTEMPTS prevents brute-force; record is deleted after success or expiry.
-    - Expires after 15 minutes (shorter than email verification).
+    - Expires after 15 minutes.
     - Always responds with the same message to prevent user-enumeration.
     """
 
     MAX_ATTEMPTS = 5
+    EXPIRY_MINUTES = 10
     EXPIRY_MINUTES = 15
 
     email = models.EmailField(db_index=True)
@@ -89,3 +106,30 @@ class PasswordResetRequest(models.Model):
 
     def __str__(self):
         return f"PasswordReset for {self.email}"
+
+
+class AccountDeletionRequest(models.Model):
+    """
+    Short-lived emailed one-time code for confirming deletion of an account
+    without a usable password (e.g. Google-only accounts).
+    """
+
+    MAX_ATTEMPTS = 5
+    EXPIRY_MINUTES = 10
+
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='deletion_requests',
+    )
+    code_hash = models.CharField(max_length=256)
+    created_at = models.DateTimeField(auto_now_add=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=['user', '-created_at']),
+        ]
+
+    def __str__(self):
+        return f"AccountDeletionRequest for user {self.user_id}"

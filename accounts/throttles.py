@@ -3,16 +3,55 @@ Custom per-endpoint throttle classes.
 
 Why not just rely on the global anon/user throttles in settings?
   - Auth endpoints are unauthenticated, so they share the global `anon` bucket
-    (30/hour) across ALL anonymous users. That means a single attacker reaching
+    (60/hour) across ALL anonymous users. That means a single attacker reaching
     the limit would block every genuine visitor.
   - These scoped throttles give each IP address its own independent bucket, at
     much stricter rates, for the endpoints that matter most for credential abuse.
 """
 
-from rest_framework.throttling import AnonRateThrottle
+import logging
+
+from django.core.exceptions import ImproperlyConfigured
+from rest_framework.exceptions import APIException
+from rest_framework.throttling import AnonRateThrottle, UserRateThrottle
+
+logger = logging.getLogger(__name__)
 
 
-class LoginRateThrottle(AnonRateThrottle):
+class CacheUnavailableError(APIException):
+    status_code = 503
+    default_detail = {
+        'message': 'Service temporarily unavailable. Please try again shortly.'
+    }
+    default_code = 'service_unavailable'
+
+
+class _FailClosedThrottleMixin:
+    """Fail closed with HTTP 503 if the throttle cache backend raises an error."""
+
+    def allow_request(self, request, view):
+        try:
+            return super().allow_request(request, view)
+        except ImproperlyConfigured:
+            raise
+        except Exception as exc:
+            logger.error(
+                "Throttle cache unavailable for scope '%s': %s",
+                getattr(self, 'scope', 'unknown'),
+                exc,
+            )
+            raise CacheUnavailableError() from exc
+
+
+class FailClosedAnonRateThrottle(_FailClosedThrottleMixin, AnonRateThrottle):
+    """Global anonymous throttle that fails closed (503) on cache outages."""
+
+
+class FailClosedUserRateThrottle(_FailClosedThrottleMixin, UserRateThrottle):
+    """Global user throttle that fails closed (503) on cache outages."""
+
+
+class LoginRateThrottle(FailClosedAnonRateThrottle):
     """
     10 login attempts per IP per hour.
     Mitigates password-spray / credential-stuffing attacks on the login endpoint.
@@ -20,7 +59,7 @@ class LoginRateThrottle(AnonRateThrottle):
     scope = 'login'
 
 
-class RegisterRateThrottle(AnonRateThrottle):
+class RegisterRateThrottle(FailClosedAnonRateThrottle):
     """
     5 registration requests per IP per hour.
     Slows down bulk account-creation abuse and verification-email spam.
@@ -28,7 +67,7 @@ class RegisterRateThrottle(AnonRateThrottle):
     scope = 'register'
 
 
-class VerifyRateThrottle(AnonRateThrottle):
+class VerifyRateThrottle(FailClosedAnonRateThrottle):
     """
     10 verification attempts per IP per hour.
     A 6-digit OTP has 10^6 combinations; at 10/hour that would take 11+ years
@@ -38,12 +77,12 @@ class VerifyRateThrottle(AnonRateThrottle):
     scope = 'verify'
 
 
-class PasswordResetRateThrottle(AnonRateThrottle):
+class PasswordResetRateThrottle(FailClosedAnonRateThrottle):
     """5 password-reset requests per IP per hour."""
     scope = 'password_reset'
 
 
-class GoogleLoginRateThrottle(AnonRateThrottle):
+class GoogleLoginRateThrottle(FailClosedAnonRateThrottle):
     """
     10 Google sign-in attempts per IP per hour.
 
@@ -51,3 +90,13 @@ class GoogleLoginRateThrottle(AnonRateThrottle):
     this also stops the endpoint being used as an outbound-request amplifier.
     """
     scope = 'google_login'
+
+
+class RefreshRateThrottle(FailClosedAnonRateThrottle):
+    """30 token refresh attempts per IP per hour."""
+    scope = 'token_refresh'
+
+
+class PasswordActionRateThrottle(FailClosedUserRateThrottle):
+    """10 sensitive password/account-deletion attempts per user per hour."""
+    scope = 'password_action'
