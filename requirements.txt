@@ -22,7 +22,7 @@ psycopg2-binary==2.9.10
 # that is significantly more resistant to GPU-accelerated brute-force attacks.
 # After installing, add 'django.contrib.auth.hashers.Argon2PasswordHasher'
 # as the first entry in settings.PASSWORD_HASHERS.
-argon2-cffi==23.1.0
+argon2-cffi==25.1.0
 
 # ── Shared Redis cache (required for multi-worker production) ─────────────────
 # Required when DEPLOYMENT_ENV=production (with rediss:// TLS URL) so DRF
