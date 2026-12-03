@@ -15,7 +15,7 @@ requests==2.34.2
 # ── PostgreSQL driver (required when DB_ENGINE=postgres) ──────────────────────
 # Use psycopg2-binary for quick deploys; replace with psycopg2 (compiled from
 # source) for a leaner production image.
-psycopg2-binary==2.9.10
+psycopg2-binary==2.9.13
 
 # ── Argon2 password hasher (optional but recommended) ─────────────────────────
 # If installed, Django automatically switches to Argon2 — a memory-hard hasher
