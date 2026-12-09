@@ -1,17 +1,21 @@
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 
-from .models import Application, StatusEvent
+from .models import Application, StatusEvent, start_of_day
 
 
 @receiver(post_save, sender=Application)
 def create_initial_status_event(sender, instance, created, **kwargs):
-    """Every new application gets its first timeline entry automatically."""
+    """Every new application gets its first timeline entry automatically.
+
+    It is dated at the start of `date_applied` (not the moment the row was
+    typed in), so later, backdated status changes sort after it.
+    """
     if created:
         StatusEvent.objects.create(
             application=instance,
             status=instance.current_status,
-            occurred_at=instance.created_at or instance.date_applied,
+            occurred_at=start_of_day(instance.date_applied),
         )
 
 

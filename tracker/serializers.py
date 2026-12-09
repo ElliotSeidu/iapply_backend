@@ -4,9 +4,15 @@ import re
 from django.utils import timezone
 from rest_framework import serializers
 
-from .models import Application, Reminder, StatusEvent
+from .models import Application, Reminder, StatusEvent, start_of_day
 
 _DANGEROUS_SCHEMES = ("javascript:", "data:", "vbscript:")
+_MAX_FUTURE = timedelta(days=730)
+
+
+def _later_events(application):
+    """Status events after the automatic first ("applied") entry."""
+    return application.status_events.order_by("occurred_at")[1:]
 
 
 class StatusEventSerializer(serializers.ModelSerializer):
@@ -68,6 +74,11 @@ class ApplicationSerializer(serializers.ModelSerializer):
             "current_status",
             "resume_version",
             "notes",
+            "job_url",
+            "apply_by",
+            "interview_at",
+            "contact_name",
+            "contact_email",
             "created_at",
             "updated_at",
             "status_events",
@@ -113,6 +124,50 @@ class ApplicationSerializer(serializers.ModelSerializer):
             )
         return value
 
+    def validate_job_url(self, value):
+        cleaned = (value or "").strip()
+        if cleaned and not cleaned.lower().startswith(("http://", "https://")):
+            raise serializers.ValidationError("Enter a link that starts with http:// or https://.")
+        return cleaned
+
+    def validate_apply_by(self, value):
+        if value is not None and value > timezone.localdate() + _MAX_FUTURE:
+            raise serializers.ValidationError("Closing date cannot be more than 2 years away.")
+        return value
+
+    def validate_interview_at(self, value):
+        if value is not None and value > timezone.now() + _MAX_FUTURE:
+            raise serializers.ValidationError("Interview date cannot be more than 2 years away.")
+        return value
+
+    def validate_contact_name(self, value):
+        return (value or "").strip()
+
+    def validate(self, attrs):
+        # Changing the application date must keep the timeline in order.
+        new_date = attrs.get("date_applied")
+        if self.instance is not None and new_date and new_date != self.instance.date_applied:
+            later = _later_events(self.instance)
+            if later:
+                first_change = timezone.localdate(later[0].occurred_at)
+                if new_date > first_change:
+                    raise serializers.ValidationError({
+                        "date_applied": (
+                            f"Date applied cannot be after the first status change ({first_change:%d %b %Y})."
+                        )
+                    })
+        return attrs
+
+    def update(self, instance, validated_data):
+        old_date = instance.date_applied
+        instance = super().update(instance, validated_data)
+        if instance.date_applied != old_date:
+            first = instance.status_events.order_by("occurred_at").first()
+            if first is not None and first.status == Application.Status.APPLIED:
+                first.occurred_at = start_of_day(instance.date_applied)
+                first.save(update_fields=["occurred_at"])
+        return instance
+
     def get_days_since_applied(self, obj):
         return obj.days_since_applied()
 
@@ -127,3 +182,20 @@ class ApplicationStatusChangeSerializer(serializers.Serializer):
 
     status = serializers.ChoiceField(choices=Application.Status.choices)
     notes = serializers.CharField(required=False, allow_blank=True, max_length=4000)
+    # The day it actually happened (defaults to today), so "days to first
+    # response" reflects the employer's reply, not when the user updated iApply.
+    occurred_on = serializers.DateField(required=False)
+
+    def validate_occurred_on(self, value):
+        if value > timezone.localdate():
+            raise serializers.ValidationError("This date cannot be in the future.")
+        application = self.context["application"]
+        if value < application.date_applied:
+            raise serializers.ValidationError("This date cannot be before the date you applied.")
+        latest = application.status_events.order_by("-occurred_at").first()
+        later = _later_events(application)
+        if latest is not None and later and value < timezone.localdate(latest.occurred_at):
+            raise serializers.ValidationError(
+                f"This date cannot be before the last status change ({timezone.localdate(latest.occurred_at):%d %b %Y})."
+            )
+        return value

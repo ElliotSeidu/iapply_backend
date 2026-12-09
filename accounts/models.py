@@ -35,6 +35,9 @@ class User(AbstractBaseUser, PermissionsMixin):
     is_staff = models.BooleanField(default=False)
     date_joined = models.DateTimeField(auto_now_add=True)
     google_sub = models.CharField(max_length=255, unique=True, null=True, blank=True)
+    # Opt-in only: a weekly email summary of the user's own pipeline.
+    weekly_summary = models.BooleanField(default=False)
+    last_weekly_summary_at = models.DateTimeField(null=True, blank=True)
 
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = []

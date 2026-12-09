@@ -37,6 +37,19 @@
 - `accounts/migrations/0010_accountdeletionrequest.py`: Creates a new `accounts_accountdeletionrequest` table and composite `(user, -created_at)` index for Google-only OTP account deletion verification. Zero impact on existing tables (`accounts_user` only gets a foreign key target).
 - `tracker/migrations/0004_alter_application_date_applied_and_more.py`: Metadata-only `AlterField` changing `Application.date_applied` default from `django.utils.timezone.now` to `tracker.models._today_date`. Generates no destructive table rewrite on existing data.
 - `tracker/migrations/0005_reminder_tracker_rem_applica_5c37ed_idx.py`: Adds a non-unique B-tree index on `tracker_reminder(application_id, remind_at)`. Note: on large production PostgreSQL tables, standard `CREATE INDEX` briefly takes a `SHARE` lock (blocking writes during index build); schedule during low traffic or verify table size first.
+- `accounts/migrations/0011_user_last_weekly_summary_at_user_weekly_summary.py`: Adds `weekly_summary` (boolean, default `False`, so nobody is opted in) and nullable `last_weekly_summary_at`. Additive only.
+- `tracker/migrations/0006_application_apply_by_application_contact_email_and_more.py`: Adds `job_url`, `apply_by`, `interview_at`, `contact_name`, `contact_email` to applications; all blank or nullable. Additive only.
+- `tracker/migrations/0007_date_initial_status_events.py`: Data migration. Moves each application's automatic first "applied" timeline entry to the start of its `date_applied` when it was stamped later (the old behaviour stamped the moment of data entry). Only moves an event earlier and never past the next event; touches nothing else. Reverse is a no-op. Runs one small query per application.
+
+## Weekly summary email
+
+`python manage.py send_weekly_summaries` emails users who turned on "Weekly email summary" in Settings
+(off by default). It skips anyone who received one in the last six days, so running it daily is safe;
+`--dry-run` only counts recipients.
+
+Nothing runs it automatically yet. Render's free tier has no scheduler, and Render Cron Jobs are a paid
+service. Until one is set up (Render Cron Job with the same environment variables, or any other scheduler
+that can run the command against the production database), the setting is stored but no email is sent.
 
 ## PostgreSQL Staging / CI Verification (Required Before Production Go-Live)
 

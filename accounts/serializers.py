@@ -91,7 +91,7 @@ class UserSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ["id", "email", "first_name", "last_name", "date_joined", "has_password"]
+        fields = ["id", "email", "first_name", "last_name", "date_joined", "has_password", "weekly_summary"]
         # email is the login identifier and recovery channel -- never let a
         # PATCH request change it. Doing so would allow a stolen 15-minute
         # access token to permanently hijack an account via password reset.
