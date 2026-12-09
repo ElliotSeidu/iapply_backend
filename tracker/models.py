@@ -1,8 +1,32 @@
 import uuid
+from datetime import datetime, time, timedelta
 
 from django.conf import settings
 from django.db import models
 from django.utils import timezone
+
+
+def start_of_day(day):
+    """Aware datetime at 00:00 (server time zone) on `day`."""
+    return timezone.make_aware(datetime.combine(day, time.min))
+
+
+def stamp_for_day(day, after=None):
+    """Timestamp for a status change the user dated `day`.
+
+    Today -> now. An earlier day keeps the current time of day so that several
+    backdated changes on one day stay in the order they were entered. The result
+    is always later than `after` (the previous event), so the newest event in
+    the timeline is the one just logged.
+    """
+    now = timezone.now()
+    if day >= timezone.localdate(now):
+        stamp = now
+    else:
+        stamp = timezone.make_aware(datetime.combine(day, timezone.localtime(now).time()))
+    if after is not None and stamp <= after:
+        stamp = after + timedelta(microseconds=1)
+    return stamp
 
 
 class Application(models.Model):
@@ -25,6 +49,10 @@ class Application(models.Model):
         OFFER = "offer", "Offer"
         REJECTED = "rejected", "Rejected"
         WITHDRAWN = "withdrawn", "Withdrawn"
+
+    # Statuses that mean the employer replied. Withdrawn is the applicant's own
+    # decision, so it is not a response.
+    RESPONSE_STATUSES = (Status.OA, Status.INTERVIEW, Status.OFFER, Status.REJECTED)
 
     class WorkModel(models.TextChoices):
         REMOTE = "remote", "Remote"
@@ -65,6 +93,12 @@ class Application(models.Model):
 
     resume_version = models.CharField(max_length=100, blank=True)
     notes = models.TextField(blank=True)
+
+    job_url = models.URLField(max_length=500, blank=True, help_text="Link to the job advert")
+    apply_by = models.DateField(blank=True, null=True, help_text="Closing date of the advert")
+    interview_at = models.DateTimeField(blank=True, null=True, help_text="Next interview")
+    contact_name = models.CharField(max_length=150, blank=True)
+    contact_email = models.EmailField(blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

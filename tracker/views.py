@@ -1,4 +1,4 @@
-from django.db.models import Avg, Count, ExpressionWrapper, F, OuterRef, Q, Subquery, fields
+from django.db.models import Avg, Count, Exists, ExpressionWrapper, F, OuterRef, Q, Subquery, fields
 from django.utils import timezone
 from rest_framework import viewsets, status, permissions
 from rest_framework.decorators import action
@@ -6,7 +6,7 @@ from rest_framework.response import Response
 from rest_framework.serializers import ListSerializer
 from rest_framework.views import APIView
 
-from .models import Application, Reminder, StatusEvent
+from .models import Application, Reminder, StatusEvent, stamp_for_day
 from .serializers import (
     ApplicationSerializer,
     ApplicationStatusChangeSerializer,
@@ -40,13 +40,18 @@ class ApplicationViewSet(viewsets.ModelViewSet):
         """The only sanctioned way to change current_status — creates a
         StatusEvent, which the signal then syncs onto current_status."""
         application = self.get_object()
-        serializer = ApplicationStatusChangeSerializer(data=request.data)
+        serializer = ApplicationStatusChangeSerializer(
+            data=request.data, context={"application": application}
+        )
         serializer.is_valid(raise_exception=True)
 
+        latest = application.status_events.order_by("-occurred_at").first()
+        day = serializer.validated_data.get("occurred_on") or timezone.localdate()
         event = StatusEvent.objects.create(
             application=application,
             status=serializer.validated_data["status"],
             notes=serializer.validated_data.get("notes", ""),
+            occurred_at=stamp_for_day(day, after=latest.occurred_at if latest else None),
         )
 
         return Response(
@@ -102,9 +107,23 @@ class AnalyticsView(APIView):
         )
 
         # ── Channel performance: single GROUP BY query ───────────────────────
-        channel_stats = base_qs.values("channel").annotate(
-            total=Count("id"),
-            responded=Count("id", filter=~Q(current_status=Application.Status.APPLIED))
+        # "Responded" = the employer replied at some point (assessment,
+        # interview, offer or rejection), read from the timeline so a later
+        # withdrawal neither adds nor hides a response.
+        employer_replied = Exists(
+            StatusEvent.objects.filter(
+                application=OuterRef("pk"),
+                status__in=Application.RESPONSE_STATUSES,
+            )
+        )
+        channel_stats = (
+            base_qs.annotate(employer_replied=employer_replied)
+            .values("channel")
+            .annotate(
+                total=Count("id"),
+                responded=Count("id", filter=Q(employer_replied=True)),
+            )
+            .order_by()
         )
 
         channel_performance = []
@@ -121,6 +140,7 @@ class AnalyticsView(APIView):
                 "channel": channel_value,
                 "label": channel_label,
                 "total_applications": ch_total,
+                "responded": responded,
                 "response_rate": round(responded / ch_total * 100, 1),
             })
         channel_performance.sort(key=lambda c: c["response_rate"], reverse=True)
@@ -128,16 +148,15 @@ class AnalyticsView(APIView):
         # ── Average days to first response: fully DB-side ────────────────────
         #
         # For each application, the "first response" is the earliest status
-        # event that is NOT the initial "applied" entry. (Using "the second
-        # event by time" is wrong when users backdate a status change, because
-        # the auto-created "applied" event is stamped with the row creation time.)
+        # event that is an employer reply (not "applied", not "withdrawn").
+        # Status changes carry the day they happened (log-status occurred_on),
+        # so this measures the employer, not when the user updated iApply.
         # A correlated Subquery fetches only that one timestamp per application,
         # and Avg runs in the database -- O(1) Python memory at any data size.
 
         second_event_subquery = (
             StatusEvent.objects
-            .filter(application=OuterRef("pk"))
-            .exclude(status=Application.Status.APPLIED)
+            .filter(application=OuterRef("pk"), status__in=Application.RESPONSE_STATUSES)
             .order_by("occurred_at")
             .values("occurred_at")[:1]
         )
